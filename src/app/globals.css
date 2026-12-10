@@ -1,0 +1,10 @@
+:root {
+  --bg: #f6f0e5;
+  --fg: #272521;
+}
+
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--fg);
+}
