@@ -42,46 +42,13 @@ function stripHtml(html) {
     .trim();
 }
 
-function extractNuxtState(html) {
-  const match = html.match(
-    /<script type="application\/json" data-nuxt-data="nuxt-app"[^>]*>([\s\S]*?)<\/script>/
-  );
+function extractNextProps(html) {
+  const match = html.match(/<script id="__NEXT_DATA__"[^>]*>([\s\S]*?)<\/script>/);
   if (!match) {
-    throw new Error("Could not find Nuxt payload script");
+    throw new Error("Could not find __NEXT_DATA__ script");
   }
-  const arr = JSON.parse(match[1]);
-  const cache = new Map();
-  function resolve(idx, depth = 0) {
-    if (depth > 40) return null;
-    if (typeof idx !== "number" || idx < 0 || idx >= arr.length) return idx;
-    if (cache.has(idx)) return cache.get(idx);
-    const val = arr[idx];
-    if (val === null || typeof val !== "object") return val;
-    if (Array.isArray(val)) {
-      if (
-        val.length === 2 &&
-        typeof val[0] === "string" &&
-        ["Reactive", "ShallowReactive", "Ref", "ShallowRef", "Set"].includes(val[0])
-      ) {
-        const out = resolve(val[1], depth + 1);
-        cache.set(idx, out);
-        return out;
-      }
-      const out = [];
-      cache.set(idx, out);
-      for (const item of val) {
-        out.push(typeof item === "number" ? resolve(item, depth + 1) : item);
-      }
-      return out;
-    }
-    const out = {};
-    cache.set(idx, out);
-    for (const [k, v] of Object.entries(val)) {
-      out[k] = typeof v === "number" ? resolve(v, depth + 1) : v;
-    }
-    return out;
-  }
-  return resolve(0);
+  const nd = JSON.parse(match[1]);
+  return nd?.props?.pageProps || {};
 }
 
 async function fetchHtml(url) {
@@ -184,115 +151,59 @@ async function main() {
     console.warn("   WARNING: Hero source image not found at", HERO_SOURCE_PATH);
   }
 
-  console.log("2. Fetching home page & page 1 of azimarket.mn...");
-  const [homeHtml, page1Html] = await Promise.all([
-    fetchHtml(`${SHOP_URL}/`),
-    fetchHtml(`${SHOP_URL}/products?page=1`),
-  ]);
+  console.log("2. Fetching page 1 of azimarket.mn/products...");
+  const page1Html = await fetchHtml(`${SHOP_URL}/products?page=1`);
+  const pp1 = extractNextProps(page1Html);
 
-  const homePayload = extractNuxtState(homeHtml);
-  const page1Payload = extractNuxtState(page1Html);
-  const homeData = homePayload?.data || {};
-  const page1Data = page1Payload?.data || {};
+  const shop = pp1.shop || pp1.currentShop || {};
+  const categoriesRaw = pp1.categories || [];
+  const brandsRaw = pp1.brands || [];
+  const bestsellerIds = (pp1.bestsellerIds || []).map((id) => Number(id));
+  const totalCount = Number(pp1.totalCount || 310);
+  const perPage = Number(pp1.products?.length || 24);
+  const totalPages = Math.max(1, Math.ceil(totalCount / perPage));
 
-  // Find shop, categories, brands, bestsellers, products in payload
-  let shop = null;
-  let categoriesRaw = [];
-  let brandsRaw = [];
-  let bestsellerIds = [];
-  let totalCount = 0;
-  let perPage = 24;
-
-  for (const val of Object.values(homeData)) {
-    if (val && typeof val === "object") {
-      if (val.id === SHOP_ID && val.name) shop = val;
-      if (Array.isArray(val) && val[0]?.children !== undefined && val[0]?.name) {
-        categoriesRaw = val;
-      }
-      if (Array.isArray(val) && val.length > 0 && val[0]?.id && val[0]?.name && "logo" in val[0] === false && val[0]?.image && typeof val[0]?.count === "number") {
-        // check brands
-      }
-    }
-  }
-
-  // Also check pinia state
-  const piniaHome = homePayload?.pinia || {};
-  for (const store of Object.values(piniaHome)) {
-    if (!store || typeof store !== "object") continue;
-    if (store.shop?.id === SHOP_ID) shop = store.shop;
-    if (Array.isArray(store.categories) && store.categories.length > categoriesRaw.length) {
-      categoriesRaw = store.categories;
-    }
-    if (Array.isArray(store.brands) && store.brands.length > brandsRaw.length) {
-      brandsRaw = store.brands;
-    }
-    if (Array.isArray(store.bestsellerIds) && store.bestsellerIds.length > bestsellerIds.length) {
-      bestsellerIds = store.bestsellerIds;
-    }
-  }
-
-  // Inspect page1 payload for products & pagination
   const productMap = new Map();
-
-  function collectProductsFromPayload(payload) {
-    const pools = [
-      ...Object.values(payload?.data || {}),
-      ...Object.values(payload?.pinia || {}),
-    ];
-    for (const block of pools) {
-      if (!block || typeof block !== "object") continue;
-      if (typeof block.totalCount === "number" && block.totalCount > totalCount) {
-        totalCount = block.totalCount;
-      }
-      if (typeof block.perPage === "number" && block.perPage > 0) {
-        perPage = block.perPage;
-      }
-      if (Array.isArray(block.brands) && block.brands.length > brandsRaw.length) {
-        brandsRaw = block.brands;
-      }
-      if (Array.isArray(block.categories) && block.categories.length > categoriesRaw.length) {
-        categoriesRaw = block.categories;
-      }
-      if (Array.isArray(block.bestsellerIds) && block.bestsellerIds.length > bestsellerIds.length) {
-        bestsellerIds = block.bestsellerIds;
-      }
-      const lists = [
-        block.products,
-        block.items,
-        block.list,
-        block.bestsellers,
-        block.featuredProducts,
-        block.newProducts,
-        Array.isArray(block) ? block : null,
-      ];
-      for (const list of lists) {
-        if (!Array.isArray(list)) continue;
-        for (const item of list) {
-          if (item && typeof item === "object" && item.id && item.name && ("price" in item || "sale_price" in item)) {
-            productMap.set(Number(item.id), item);
-          }
-        }
-      }
-    }
+  for (const p of pp1.products || []) {
+    if (p?.id) productMap.set(Number(p.id), p);
   }
 
-  collectProductsFromPayload(homePayload);
-  collectProductsFromPayload(page1Payload);
+  console.log(
+    `   totalCount=${totalCount}, perPage=${perPage}, totalPages=${totalPages}, page1=${productMap.size}`
+  );
 
-  const totalPages = Math.max(1, Math.ceil((totalCount || 310) / (perPage || 24)));
-  console.log(`   Found totalCount=${totalCount}, perPage=${perPage}, totalPages=${totalPages}, page1 products=${productMap.size}`);
-
-  console.log("3. Fetching remaining product listing pages (2.." + totalPages + ")...");
+  console.log(`3. Fetching remaining product pages (2..${totalPages})...`);
   const pageNums = [];
   for (let p = 2; p <= totalPages; p++) pageNums.push(p);
 
   await runPool(pageNums, 4, async (page) => {
     const html = await fetchHtml(`${SHOP_URL}/products?page=${page}`);
-    const payload = extractNuxtState(html);
-    collectProductsFromPayload(payload);
+    const pp = extractNextProps(html);
+    for (const item of pp.products || []) {
+      if (item?.id) productMap.set(Number(item.id), item);
+    }
   });
 
-  console.log(`   Collected ${productMap.size} unique products from all listing pages.`);
+  console.log(`   Collected ${productMap.size} unique products.`);
+
+  const sampleProd = Array.from(productMap.values())[0];
+  console.log("   Sample product keys:", Object.keys(sampleProd || {}).join(", "));
+  if (sampleProd) {
+    console.log(
+      "   Sample product category/brand fields:",
+      JSON.stringify({
+        category_id: sampleProd.category_id,
+        category_ids: sampleProd.category_ids,
+        categories: sampleProd.categories,
+        brand_id: sampleProd.brand_id,
+        brand: sampleProd.brand,
+        price: sampleProd.price,
+        sale_price: sampleProd.sale_price,
+        stock: sampleProd.stock,
+        quantity: sampleProd.quantity,
+      })
+    );
+  }
 
   console.log("4. Fetching product videos, articles, banners, and /about...");
   const [videosRes, postsRes, bannersRes, aboutHtml] = await Promise.all([
@@ -309,32 +220,28 @@ async function main() {
   };
   if (aboutHtml) {
     try {
-      const aboutPayload = extractNuxtState(aboutHtml);
-      for (const val of Object.values(aboutPayload?.data || {})) {
-        if (val && typeof val === "object" && (val.code === "about" || val.body)) {
-          aboutData = {
-            title: cleanText(val.name || "Azi Market | Since 1999"),
-            body: stripHtml(val.body || ""),
-            image: val.image || null,
-          };
-        }
+      const ad = extractNextProps(aboutHtml);
+      if (ad?.page) {
+        aboutData = {
+          title: cleanText(ad.page.name || "Azi Market | Since 1999"),
+          body: stripHtml(ad.page.body || ""),
+          image: ad.page.image || null,
+        };
       }
     } catch {
-      // fallback to default
+      // ignore
     }
   }
 
-  // Fetch category product memberships if products don't carry category_ids
-  const sampleProd = Array.from(productMap.values())[0];
-  console.log("   Sample product keys:", Object.keys(sampleProd || {}).join(", "));
+  // Build category map
+  const childToParent = new Map();
+  for (const cat of categoriesRaw) {
+    for (const ch of cat.children || []) {
+      childToParent.set(Number(ch.id), Number(cat.id));
+    }
+  }
 
-  // Map category_id -> product IDs and brand_id -> product IDs
-  // Separate main product categories vs brand-duplicate categories
-  const brandNameSet = new Set(
-    brandsRaw.map((b) => cleanText(b.name).toLowerCase())
-  );
-
-  // Check if product objects already have categories/category_id/brand_id
+  // Check if products already carry category_ids; if not, fetch category listings
   let hasProdCat = false;
   for (const p of productMap.values()) {
     if (
@@ -346,47 +253,34 @@ async function main() {
       break;
     }
   }
-  console.log("   Products include category info directly:", hasProdCat);
 
   const categoryProductMap = new Map();
   if (!hasProdCat) {
-    console.log("   Fetching category pages to map product categories accurately...");
-    const allCatIds = [];
+    console.log("   Products lack direct category fields; fetching category listings...");
+    const allCats = [];
     for (const c of categoriesRaw) {
-      allCatIds.push({ id: c.id, name: c.name });
-      for (const ch of c.children || []) {
-        allCatIds.push({ id: ch.id, name: ch.name });
-      }
+      allCats.push(Number(c.id));
+      for (const ch of c.children || []) allCats.push(Number(ch.id));
     }
-    await runPool(allCatIds, 4, async (cat) => {
+    await runPool(allCats, 4, async (cid) => {
+      const ids = [];
       try {
-        const html = await fetchHtml(`${SHOP_URL}/products?category=${cat.id}`);
-        const payload = extractNuxtState(html);
-        const ids = new Set();
-        for (const block of [...Object.values(payload?.data || {}), ...Object.values(payload?.pinia || {})]) {
-          if (!block || typeof block !== "object") continue;
-          const list = block.products || block.items || (Array.isArray(block) ? block : null);
-          if (!Array.isArray(list)) continue;
-          for (const it of list) {
-            if (it?.id && it?.name) ids.add(Number(it.id));
-          }
+        const html = await fetchHtml(`${SHOP_URL}/products?category=${cid}&page=1`);
+        const pp = extractNextProps(html);
+        const total = Number(pp.totalCount || 0);
+        const pageLen = Number(pp.products?.length || 24);
+        for (const it of pp.products || []) ids.push(Number(it.id));
+        const pages = Math.ceil(total / Math.max(pageLen, 1));
+        for (let pg = 2; pg <= pages; pg++) {
+          const html2 = await fetchHtml(`${SHOP_URL}/products?category=${cid}&page=${pg}`);
+          const pp2 = extractNextProps(html2);
+          for (const it of pp2.products || []) ids.push(Number(it.id));
         }
-        categoryProductMap.set(Number(cat.id), Array.from(ids));
       } catch {
         // skip
       }
+      categoryProductMap.set(cid, ids);
     });
-  }
-
-  // Build normalized categories (preserve real hierarchy, separate pure brand-tag categories if needed)
-  const categoryById = new Map();
-  const childToParent = new Map();
-  for (const cat of categoriesRaw) {
-    categoryById.set(Number(cat.id), cat);
-    for (const ch of cat.children || []) {
-      categoryById.set(Number(ch.id), ch);
-      childToParent.set(Number(ch.id), Number(cat.id));
-    }
   }
 
   const brandById = new Map();
@@ -394,24 +288,51 @@ async function main() {
     brandById.set(Number(b.id), b);
   }
 
-  // Build products array first (before image conversion)
+  // Also check if brand_id is present; if not, map brand listings
+  let hasProdBrand = false;
+  for (const p of productMap.values()) {
+    if (p.brand_id || p.brand?.id) {
+      hasProdBrand = true;
+      break;
+    }
+  }
+  const brandProductMap = new Map();
+  if (!hasProdBrand) {
+    console.log("   Products lack direct brand_id; fetching brand listings...");
+    await runPool(brandsRaw, 4, async (b) => {
+      const ids = [];
+      try {
+        const html = await fetchHtml(`${SHOP_URL}/products?brand=${b.id}&page=1`);
+        const pp = extractNextProps(html);
+        for (const it of pp.products || []) ids.push(Number(it.id));
+        const total = Number(pp.totalCount || 0);
+        const pageLen = Number(pp.products?.length || 24);
+        const pages = Math.ceil(total / Math.max(pageLen, 1));
+        for (let pg = 2; pg <= pages; pg++) {
+          const html2 = await fetchHtml(`${SHOP_URL}/products?brand=${b.id}&page=${pg}`);
+          const pp2 = extractNextProps(html2);
+          for (const it of pp2.products || []) ids.push(Number(it.id));
+        }
+      } catch {
+        // skip
+      }
+      brandProductMap.set(Number(b.id), ids);
+    });
+  }
+
   const rawProducts = Array.from(productMap.values()).sort((a, b) => Number(b.id) - Number(a.id));
 
-  // Normalize products
   const products = rawProducts.map((p) => {
     const id = Number(p.id);
     const price = Math.round(Number(p.price || 0));
-    const salePriceRaw = p.sale_price !== null && p.sale_price !== undefined ? Math.round(Number(p.sale_price)) : null;
+    const salePriceRaw =
+      p.sale_price !== null && p.sale_price !== undefined ? Math.round(Number(p.sale_price)) : null;
     const hasSale =
-      salePriceRaw !== null &&
-      salePriceRaw > 0 &&
-      price > 0 &&
-      salePriceRaw < price;
+      salePriceRaw !== null && salePriceRaw > 0 && price > 0 && salePriceRaw < price;
 
     const effectivePrice = hasSale ? salePriceRaw : price;
     const compareAtPrice = hasSale ? price : null;
 
-    // Parse images
     const rawImgs = [];
     const parsedImages = parseJsonSafe(p.images, []);
     if (Array.isArray(parsedImages)) {
@@ -420,14 +341,23 @@ async function main() {
         else if (entry?.url && typeof entry.url === "string") rawImgs.push(entry.url);
       }
     }
-    if (p.thumbnail && typeof p.thumbnail === "string" && p.thumbnail.startsWith("http") && !rawImgs.includes(p.thumbnail)) {
+    if (
+      p.thumbnail &&
+      typeof p.thumbnail === "string" &&
+      p.thumbnail.startsWith("http") &&
+      !rawImgs.includes(p.thumbnail)
+    ) {
       rawImgs.unshift(p.thumbnail);
     }
-    if (p.image && typeof p.image === "string" && p.image.startsWith("http") && !rawImgs.includes(p.image)) {
+    if (
+      p.image &&
+      typeof p.image === "string" &&
+      p.image.startsWith("http") &&
+      !rawImgs.includes(p.image)
+    ) {
       rawImgs.unshift(p.image);
     }
 
-    // Categories
     const catIds = new Set();
     if (p.category_id) catIds.add(Number(p.category_id));
     if (Array.isArray(p.category_ids)) {
@@ -442,16 +372,24 @@ async function main() {
     for (const [cid, pids] of categoryProductMap.entries()) {
       if (pids.includes(id)) catIds.add(cid);
     }
-    // Add parent categories for any matched child category
     for (const cid of Array.from(catIds)) {
       const parentId = childToParent.get(cid);
       if (parentId) catIds.add(parentId);
     }
 
-    const brandId = p.brand_id ? Number(p.brand_id) : p.brand?.id ? Number(p.brand.id) : null;
-    const brandName = brandId && brandById.has(brandId)
-      ? cleanText(brandById.get(brandId).name)
-      : cleanText(p.brand?.name || "");
+    let brandId = p.brand_id ? Number(p.brand_id) : p.brand?.id ? Number(p.brand.id) : null;
+    if (!brandId) {
+      for (const [bid, pids] of brandProductMap.entries()) {
+        if (pids.includes(id)) {
+          brandId = bid;
+          break;
+        }
+      }
+    }
+    const brandName =
+      brandId && brandById.has(brandId)
+        ? cleanText(brandById.get(brandId).name)
+        : cleanText(p.brand?.name || "");
 
     const stockQty =
       typeof p.stock === "number"
@@ -460,6 +398,8 @@ async function main() {
         ? p.quantity
         : typeof p.remaining === "number"
         ? p.remaining
+        : p.status === "out_of_stock"
+        ? 0
         : 10;
 
     const inStock =
@@ -475,7 +415,9 @@ async function main() {
       .filter((v) => v && (v.name || v.title || v.options))
       .map((v, idx) => ({
         id: String(v.id ?? `${id}-v-${idx}`),
-        name: cleanText(v.name || v.title || (Array.isArray(v.options) ? v.options.join(" / ") : "Үндсэн")),
+        name: cleanText(
+          v.name || v.title || (Array.isArray(v.options) ? v.options.join(" / ") : "Үндсэн")
+        ),
         price: Math.round(Number(v.sale_price || v.price || effectivePrice)),
         inStock: v.stock === undefined ? inStock : Number(v.stock) > 0,
       }));
@@ -507,9 +449,8 @@ async function main() {
     };
   });
 
-  console.log("5. Converting ALL product images, brand logos, category icons, banners, videos & articles to local WebP...");
+  console.log("5. Converting ALL product images, brand logos, categories, banners, videos & articles to local WebP...");
 
-  // Collect all unique product image URLs (first 2 gallery images + thumbnail per product, or all up to 4)
   const productImgUrls = new Set();
   for (const prod of products) {
     if (prod.thumbnail) productImgUrls.add(prod.thumbnail);
@@ -528,7 +469,6 @@ async function main() {
     }
   });
 
-  // Replace product URLs with local WebP paths
   for (const prod of products) {
     if (prod.thumbnail) {
       prod.thumbnail = await downloadToWebp(prod.thumbnail, PROD_IMG_DIR, "/images/products", 760, 78);
@@ -541,7 +481,7 @@ async function main() {
     prod.images = mapped.length > 0 ? mapped : prod.thumbnail ? [prod.thumbnail] : [];
   }
 
-  // Convert brand logos
+  // Deduplicate brands with identical lowercase names (e.g. Marukome / MARUKOME) while keeping real product counts
   const brands = [];
   for (const b of brandsRaw) {
     const localImg = b.image
@@ -550,19 +490,16 @@ async function main() {
     const count = products.filter(
       (p) =>
         p.brandId === Number(b.id) ||
-        p.brandName.toLowerCase() === cleanText(b.name).toLowerCase() ||
-        p.name.toLowerCase().includes(cleanText(b.name).toLowerCase())
+        p.brandName.toLowerCase() === cleanText(b.name).toLowerCase()
     ).length;
     brands.push({
       id: Number(b.id),
       name: cleanText(b.name),
       image: localImg,
-      count: Math.max(Number(b.count || 0), count),
+      count: Math.max(Number(b.product_count || 0), count),
     });
   }
 
-  // Convert category icons & compute real product counts
-  const categories = [];
   const brandDuplicateNames = new Set([
     "blendy",
     "fujiya",
@@ -573,6 +510,7 @@ async function main() {
     "itsuki",
     "vermont",
   ]);
+  const categories = [];
   for (const c of categoriesRaw) {
     const cleanName = cleanText(c.name);
     const normalizedKey = cleanName.replace(/[^\p{L}\p{N}]+/gu, "").toLowerCase();
@@ -596,7 +534,6 @@ async function main() {
     });
   }
 
-  // Convert shop logo, about image, banners, articles, video thumbnails
   const shopLogo = shop?.logo
     ? await downloadToWebp(shop.logo, MEDIA_IMG_DIR, "/images/media", 400, 86)
     : null;
@@ -622,7 +559,6 @@ async function main() {
     const localImg = post.image
       ? await downloadToWebp(post.image, MEDIA_IMG_DIR, "/images/media", 1000, 82)
       : null;
-    // Try fetching full post body if missing
     let bodyText = stripHtml(post.body || post.content || post.summary || "");
     if (!bodyText && post.id) {
       try {
@@ -635,26 +571,30 @@ async function main() {
     articles.push({
       id: Number(post.id),
       title: cleanText(post.title),
-      summary: cleanText(post.summary || bodyText.slice(0, 200)),
+      summary: cleanText(post.summary || bodyText.slice(0, 220)),
       body: bodyText,
       image: localImg,
       createdAt: post.created_at || null,
     });
   }
 
+  const productPriceById = new Map(products.map((p) => [p.id, p.price]));
   const videos = [];
   for (const v of videosRes?.data || []) {
     const imgs = parseJsonSafe(v.images, []);
-    const thumbRaw = v.thumbnail || v.poster || imgs[0]?.url || (typeof imgs[0] === "string" ? imgs[0] : null);
+    const thumbRaw =
+      v.thumbnail || v.poster || imgs[0]?.url || (typeof imgs[0] === "string" ? imgs[0] : null);
     const localThumb = thumbRaw
       ? await downloadToWebp(thumbRaw, MEDIA_IMG_DIR, "/images/media", 700, 80)
       : null;
+    const pid = v.product_id ? Number(v.product_id) : v.id ? Number(v.id) : null;
+    const matchedPrice = pid && productPriceById.has(pid) ? productPriceById.get(pid) : 0;
     videos.push({
       id: Number(v.id || v.product_id || videos.length + 1),
-      productId: v.product_id ? Number(v.product_id) : v.id ? Number(v.id) : null,
+      productId: pid,
       name: cleanText(v.name || v.title || "Япон бүтээгдэхүүний танилцуулга"),
-      price: Math.round(Number(v.sale_price || v.price || 0)),
-      videoUrl: v.video_url || v.video || v.url || null,
+      price: Math.round(Number(v.sale_price || v.price || matchedPrice || 0)),
+      videoUrl: v.product_video_url || v.video_url || v.video || v.url || null,
       thumbnail: localThumb,
     });
   }
