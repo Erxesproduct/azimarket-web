@@ -107,8 +107,8 @@ export function TreasureBoxHero({
                   </div>
                   <button
                     type="button"
-                    className="az-btn az-btn-primary az-btn-sm"
-                    style={{ pointerEvents: "auto" }}
+                    className="az-btn az-btn-primary az-btn-sm az-hide-mobile"
+                    style={{ pointerEvents: "auto", whiteSpace: "nowrap" }}
                     onClick={() => setBoxOpen((prev) => !prev)}
                   >
                     <Sparkles size={14} />

@@ -1469,8 +1469,19 @@ button {
 }
 
 @media (max-width: 720px) {
+  .az-hide-mobile {
+    display: none !important;
+  }
   .az-container {
     padding: 0 14px;
+  }
+  .az-parcel-postmark {
+    padding: 6px 10px;
+    font-size: 10px;
+    border-radius: 10px;
+  }
+  .az-parcel-postmark small {
+    font-size: 9.5px;
   }
   .az-top-strip-inner {
     justify-content: center;

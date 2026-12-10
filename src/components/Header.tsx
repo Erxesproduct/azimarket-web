@@ -45,11 +45,11 @@ export function Header() {
       <div className="az-top-strip">
         <div className="az-container az-top-strip-inner">
           <div className="az-top-strip-left">
-            <span className="az-jp-tag">日本直輸入</span>
-            <span>·</span>
+            <span className="az-jp-tag az-hide-mobile">日本直輸入</span>
+            <span className="az-hide-mobile">·</span>
             <span>1999 оноос хойш Японы жинхэнэ хүнс & амттан</span>
-            <span>·</span>
-            <span>Хүргэлт 8,000₮ (299,999₮+ үнэгүй)</span>
+            <span className="az-hide-mobile">·</span>
+            <span className="az-hide-mobile">Хүргэлт 8,000₮ (299,999₮+ үнэгүй)</span>
           </div>
           <div className="az-top-strip-links">
             <Link href="/delivery">Хүргэлтийн нөхцөл</Link>
@@ -111,12 +111,12 @@ export function Header() {
               <Search size={17} />
             </button>
 
-            <Link href="/orders" className="az-icon-btn" aria-label="Миний захиалгууд">
+            <Link href="/orders" className="az-icon-btn az-hide-mobile" aria-label="Миний захиалгууд">
               <Package size={17} />
               {orders.length > 0 && <span className="az-badge-dot">{orders.length}</span>}
             </Link>
 
-            <Link href="/wishlist" className="az-icon-btn" aria-label="Хадгалсан бүтээгдэхүүн">
+            <Link href="/wishlist" className="az-icon-btn az-hide-mobile" aria-label="Хадгалсан бүтээгдэхүүн">
               <Heart size={17} />
               {wishlist.length > 0 && <span className="az-badge-dot">{wishlist.length}</span>}
             </Link>
@@ -278,6 +278,38 @@ export function Header() {
                 >
                   ХҮРГЭЛТ & САЛБАРУУД
                 </Link>
+                <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8, marginTop: 4 }}>
+                  <Link
+                    href="/orders"
+                    onClick={() => setMobileOpen(false)}
+                    style={{
+                      padding: "10px 12px",
+                      borderRadius: 12,
+                      fontWeight: 800,
+                      fontSize: 13,
+                      background: "#fdf0ed",
+                      color: "var(--jp-red)",
+                      textAlign: "center",
+                    }}
+                  >
+                    Захиалгууд ({orders.length})
+                  </Link>
+                  <Link
+                    href="/wishlist"
+                    onClick={() => setMobileOpen(false)}
+                    style={{
+                      padding: "10px 12px",
+                      borderRadius: 12,
+                      fontWeight: 800,
+                      fontSize: 13,
+                      background: "var(--matcha-soft)",
+                      color: "var(--matcha-dark)",
+                      textAlign: "center",
+                    }}
+                  >
+                    Хадгалсан ({wishlist.length})
+                  </Link>
+                </div>
               </div>
 
               <div
